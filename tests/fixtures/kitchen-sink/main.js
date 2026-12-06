@@ -103,6 +103,14 @@ import {
   knownAgents,
   pickFolder,
   pickFiles,
+  sftpResolveInitialPath,
+  sftpListDir,
+  sftpDownloadFile,
+  sftpPickAndUploadFiles,
+  sftpUploadFiles,
+  sftpCreateDirectory,
+  sftpRenameEntry,
+  sftpDeleteEntry,
   playSound,
   run,
   machines,
@@ -480,6 +488,18 @@ export default class KitchenSink extends View {
     this.watch = watchFolder("/fixture/project");
     this.watch.cancel();
 
+    // Type-check the SFTP API without connecting to a real remote machine.
+    if (false) {
+      void sftpResolveInitialPath("machine", "/fixture");
+      void sftpListDir("machine", "/fixture");
+      void sftpDownloadFile("machine", "/fixture/file");
+      void sftpPickAndUploadFiles("machine", "/fixture");
+      void sftpUploadFiles("machine", ["/fixture/file"], "/fixture");
+      void sftpCreateDirectory("machine", "/fixture/folder");
+      void sftpRenameEntry("machine", "/fixture/old", "/fixture/new");
+      void sftpDeleteEntry("machine", "/fixture/file", false);
+    }
+
     this.asyncTask = cx.spawn(async (acx) => {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
@@ -619,6 +639,7 @@ export default class KitchenSink extends View {
           .tab_stop(true)
           .drag_paths(["/fixture/project/README.md"])
           .hover((el) => el.bg("#1e293b"))
+          .drag_over((el) => el.bg("#1e293b"))
           .active((el) => el.bg("#0f172a"))
           .focus((el) => el.border_color("#38bdf8"))
           .transition("opacity", { duration: 100, easing: "ease-out" })

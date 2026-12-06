@@ -218,6 +218,13 @@ shows through. It uses a 32 pt header without a line beneath it.
 
 Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 `pane`, `workspace-chrome`, and `workspace-status` mods.
+In the remote SFTP browser, select a file for a read-only text preview and use
+Back to return to its folder. Text previews are limited to 1 MiB and use the
+remote core's file-reading facility; binary files need downloading to open.
+Mouse selections in that preview copy to the clipboard on release when
+`copy_on_select` is enabled, as in the terminal.
+The preview uses the current theme's syntax colors and the configured terminal
+font, size and weight. Reopen the preview after changing theme or font settings.
 
 **Herdr's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,

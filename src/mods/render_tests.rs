@@ -227,6 +227,18 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
+    for name in ["sftpResolveInitialPath", "sftpListDir", "sftpDownloadFile", "sftpPickAndUploadFiles", "sftpUploadFiles", "sftpCreateDirectory", "sftpRenameEntry", "sftpDeleteEntry"] {
+        module = module.async_function(name, move |_| {
+            let reply = match name {
+                "sftpResolveInitialPath" => json!("/fixture"),
+                "sftpListDir" => json!([]),
+                "sftpDownloadFile" | "sftpPickAndUploadFiles" => json!({"canceled": true}),
+                "sftpUploadFiles" => json!({"uploaded": []}),
+                _ => Value::Null,
+            };
+            Ok(async move { Ok(to_host(&reply)) })
+        });
+    }
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
@@ -592,6 +604,22 @@ fn describe_with_values(
 
 fn props() -> Value {
     json!({"overlay":"o1","pane":"p1","terminal":"t1","space":"s1","tab":"pane","target":{"pane":"p1","terminal":"t1","id":"s1","space":"s1"},"title":"Fixture","value":"Name","message":"A prefilled message","command":{"name":"space.rename","args":{"id":"s1"}},"notification":{"title":"Finished","body":"Build done","action":{"name":"app.help"}},"action":"new"})
+}
+
+#[gpui::test]
+fn sftp_files_panel_renders_remote_entry_and_actions(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let setup = r#"
+        this.mode = 'sftp'; this.on = 'remote'; this.sftp.machineId = 'remote';
+        this.sftp.path = '/fixture';
+        this.sftp.entries = [{ name: 'hello.txt', path: '/fixture/hello.txt', isDirectory: false, size: 12 }];
+        this.sftp.selectedPath = '/fixture/hello.txt'; this.sftp.menuEntry = this.sftp.entries[0];
+    "#;
+    let tree = describe_with_values(cx, &staged, "mods/files", fixture(false, props(), updates("current", "current")), Some(setup)).unwrap();
+    for text in ["sftp-browser", "sftp-row-/fixture/hello.txt", "Preview", "Download", "Rename", "Delete"] {
+        assert!(tree.contains(text), "missing {text}: {tree}");
+    }
 }
 
 #[gpui::test]
