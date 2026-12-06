@@ -488,18 +488,6 @@ export default class KitchenSink extends View {
     this.watch = watchFolder("/fixture/project");
     this.watch.cancel();
 
-    // Type-check the SFTP API without connecting to a real remote machine.
-    if (false) {
-      void sftpResolveInitialPath("machine", "/fixture");
-      void sftpListDir("machine", "/fixture");
-      void sftpDownloadFile("machine", "/fixture/file");
-      void sftpPickAndUploadFiles("machine", "/fixture");
-      void sftpUploadFiles("machine", ["/fixture/file"], "/fixture");
-      void sftpCreateDirectory("machine", "/fixture/folder");
-      void sftpRenameEntry("machine", "/fixture/old", "/fixture/new");
-      void sftpDeleteEntry("machine", "/fixture/file", false);
-    }
-
     this.asyncTask = cx.spawn(async (acx) => {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
@@ -509,6 +497,15 @@ export default class KitchenSink extends View {
       await knownAgents();
       await pickFolder({ prompt: "Pick" });
       await pickFiles({ prompt: "Pick", multiple: true });
+      // Every declared function must be called once; these run against the stub.
+      await sftpResolveInitialPath("machine", "/fixture");
+      await sftpListDir("machine", "/fixture");
+      await sftpDownloadFile("machine", "/fixture/file");
+      await sftpPickAndUploadFiles("machine", "/fixture");
+      await sftpUploadFiles("machine", ["/fixture/file"], "/fixture");
+      await sftpCreateDirectory("machine", "/fixture/folder");
+      await sftpRenameEntry("machine", "/fixture/old", "/fixture/new");
+      await sftpDeleteEntry("machine", "/fixture/file", false);
       await feedbackPickImages();
       await sendFeedback(preview.body, []);
       await nextCommand();
