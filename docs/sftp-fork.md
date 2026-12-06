@@ -21,6 +21,9 @@ because the SFTP API and drop handling are implemented in the application.
    return. The menu provides download, rename, copy path and delete; upload
    uses the picker or drag and drop.
 
+Downloads are staged beside the chosen destination and replace it only after
+the transfer completes, so a failed transfer leaves an existing file intact.
+
 The text preview is read-only, uses the remote herdr-core file reader, and is
 limited to files of at most 1 MiB; long text is truncated in the display.
 Binary files cannot be previewed. Transfers and destructive actions should be
