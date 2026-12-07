@@ -1,6 +1,6 @@
 # SFTP browser: Windows preview build
 
-This is an experimental build of the ECidno fork. Its Files panel includes an
+This is an experimental build of the ECidno fork based on Herdr 0.1.20. Its Files panel includes an
 SFTP browser, transfers and a read-only text preview. It requires the modified
 application in this branch: copying the Files mod into stock Herdr is not enough,
 because the SFTP API and drop handling are implemented in the application.
@@ -21,6 +21,9 @@ because the SFTP API and drop handling are implemented in the application.
    return. The menu provides download, rename, copy path and delete; upload
    uses the picker or drag and drop.
 
+Downloads are staged beside the chosen destination and replace it only after
+the transfer completes, so a failed transfer leaves an existing file intact.
+
 The text preview is read-only, uses the remote herdr-core file reader, and is
 limited to files of at most 1 MiB; long text is truncated in the display.
 Binary files cannot be previewed. Transfers and destructive actions should be
@@ -29,6 +32,8 @@ test across all platforms or server configurations.
 
 In the text preview, a nonempty mouse selection is copied on release when the
 Herdr setting `copy_on_select` is enabled. Release the mouse inside the preview.
+The preview uses the current theme's syntax colors and configured terminal font,
+size and weight. Reopen the preview after changing the theme or font settings.
 
 ## Build from source
 
@@ -36,7 +41,7 @@ On x64 Windows, install Git, Rust 1.95.0, Zig 0.16.0, LLVM/libclang, and Visual
 Studio 2022 C++ Build Tools including a Windows SDK. Then:
 
 ```powershell
-git clone --branch feat/sftp-browser https://github.com/ECidno/herdr-app.git
+git clone --branch feat/sftp-herdr-0120 https://github.com/ECidno/herdr-app.git
 cd herdr-app
 git submodule update --init --recursive
 $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'

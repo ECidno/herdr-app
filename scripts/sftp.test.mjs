@@ -102,7 +102,7 @@ test("remote preview reads the selected machine and ignores stale results", asyn
   };
   const classSource = sftpSource.slice(sftpSource.indexOf("export class SftpBrowser")).replace("export class SftpBrowser", "class SftpBrowser");
   const EditorState = { new: options => ({ options, release() {} }) };
-  const Browser = new Function("readTextFile", "EditorState", "settings", "PREVIEW_LANG", `${classSource}\nreturn SftpBrowser;`)(readTextFile, EditorState, () => ({}), {});
+  const Browser = new Function("readTextFile", "EditorState", "settings", "PREVIEW_LANG", `${classSource}\nreturn SftpBrowser;`)(readTextFile, EditorState, () => ({ font_family: "Example Mono", font_size: 18 }), {});
   const browser = new Browser();
   browser.machineId = "server";
   let pending;
@@ -112,6 +112,8 @@ test("remote preview reads the selected machine and ignores stale results", asyn
   await pending;
   assert.equal(browser.previewCode.options.value, "hello");
   assert.equal(browser.previewCode.options.readonly, true);
+  assert.equal(browser.previewCode.options.font_family, "Example Mono");
+  assert.equal(browser.previewCode.options.font_size, 18);
   browser.openPreview({ path: "/notes.txt", name: "notes.txt", size: 4 }, {}, cx);
   browser.closePreview();
   resolveRead("stale");
@@ -136,4 +138,25 @@ test("preview copies a nonempty selection on release when copy-on-select is enab
   range = { start: 0, end: 1 };
   browser.copyPreviewSelection(cx);
   assert.deepEqual(copied, ["😀"]);
+});
+
+test("switching modes opens SFTP once and refreshes the workspace when returning", () => {
+  const source = mainSource.replace(/^import .*;\r?\n/gm, "").replace("export default class Files", "class Files");
+  const Files = new Function("View", `${source}\nreturn Files;`)(class {});
+  const files = Object.create(Files.prototype);
+  let opened = 0, refreshed = 0, notified = 0;
+  files.mode = "workspace";
+  files.on = "server";
+  files.sftp = { entries: [], loading: false, openInitial() { opened++; } };
+  files.refresh = () => { refreshed++; };
+  const cx = { notify() { notified++; } };
+  files.setMode("sftp", cx);
+  files.setMode("sftp", cx);
+  assert.equal(opened, 1);
+  files.setMode("workspace", cx);
+  assert.equal(refreshed, 1);
+  assert.equal(notified, 2);
+  files.on = null;
+  files.setMode("sftp", cx);
+  assert.equal(files.mode, "workspace");
 });

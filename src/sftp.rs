@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const SSH_FXP_INIT: u8 = 1;
@@ -53,6 +54,46 @@ const SSH_FILEXFER_ATTR_EXTENDED: u32 = 0x8000_0000;
 
 const MAX_PACKET_BYTES: usize = 16 << 20;
 const CHUNK_BYTES: usize = 32 * 1024;
+
+/// Keep an existing destination intact unless the entire transfer succeeds.
+fn staged_download(
+    destination: &Path,
+    transfer: impl FnOnce(&mut BufWriter<File>) -> Result<u64, String>,
+) -> Result<u64, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut created = None;
+    for _ in 0..32 {
+        let name = format!(".herdr-sftp-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let path = parent.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => { created = Some((path, file)); break; }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Cannot create temporary download in {}: {error}", parent.display())),
+        }
+    }
+    let (temporary, file) = created.ok_or_else(|| "Cannot allocate a unique temporary download".to_owned())?;
+    let mut writer = BufWriter::new(file);
+    let result = transfer(&mut writer).and_then(|bytes| {
+        writer.flush().map_err(|error| format!("Cannot finish download: {error}"))?;
+        Ok(bytes)
+    });
+    drop(writer);
+    let result = result.and_then(|bytes| {
+        std::fs::rename(&temporary, destination)
+            .map_err(|error| format!("Cannot save {}: {error}", destination.display()))?;
+        Ok(bytes)
+    });
+    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
+    result
+}
+
+fn reset_staged_download(writer: &mut BufWriter<File>) -> std::io::Result<()> {
+    writer.flush()?;
+    writer.get_mut().set_len(0)?;
+    writer.seek(SeekFrom::Start(0))?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -993,15 +1034,12 @@ impl SftpService {
     }
 
     pub fn download_file(&self, machine_id: &str, remote_path: &str, local_path: &Path) -> Result<u64, String> {
-        let mut file = BufWriter::new(
-            File::create(local_path).map_err(|e| format!("Cannot create {}: {e}", local_path.display()))?,
-        );
-        let result = self.with_session(machine_id, |c| c.download_to_writer(remote_path, &mut file));
-        if result.is_err() {
-            drop(file);
-            let _ = std::fs::remove_file(local_path);
-        }
-        result
+        staged_download(local_path, |file| self.with_session(machine_id, |c| {
+            // A reconnect may retry after a partial response; start again from byte zero.
+            reset_staged_download(file)
+                .map_err(|error| SftpError::LocalIo(format!("Cannot reset temporary download: {error}")))?;
+            c.download_to_writer(remote_path, &mut *file)
+        }))
     }
 
     pub fn upload_files(
@@ -1207,5 +1245,92 @@ mod tests {
         let mut client = SftpClient::connect(Cursor::new(server_rx), &mut client_tx).unwrap();
         let err = client.create_directory("/root/secret").unwrap_err().to_string();
         assert!(err.contains("EACCES"), "{err}");
+    }
+
+    #[test]
+    fn staged_download_preserves_existing_file_on_failure() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = crate::test_tmp().join(format!("herdr-sftp-download-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("existing.txt");
+        std::fs::write(&target, b"original").unwrap();
+        let failed = staged_download(&target, |writer| {
+            writer.write_all(b"partial").unwrap();
+            Err("connection lost".into())
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let bytes = staged_download(&target, |writer| {
+            writer.write_all(b"complete").unwrap();
+            Ok(8)
+        }).unwrap();
+        assert_eq!(bytes, 8);
+        assert_eq!(std::fs::read(&target).unwrap(), b"complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        staged_download(&target, |writer| {
+            writer.write_all(b"partial bytes that must not survive").unwrap();
+            reset_staged_download(writer).unwrap();
+            writer.write_all(b"retry").unwrap();
+            Ok(5)
+        }).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"retry");
+        std::fs::remove_file(target).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "uses an explicitly chosen remote machine and creates a temporary directory"]
+    fn remote_sftp_scratch_round_trip() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let machine = std::env::var("HERDR_SFTP_TEST_MACHINE").expect("set HERDR_SFTP_TEST_MACHINE");
+        let svc = SftpService::default();
+        let home = svc.resolve_initial_path(&machine, None).expect("resolve remote home");
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let name = format!(".herdr-sftp-test-{}-{nonce}", std::process::id());
+        let root = join_posix_path(&home, &name).unwrap();
+        let local = crate::test_tmp().join(&name);
+        std::fs::create_dir(&local).expect("create unique local test directory");
+        if let Err(error) = svc.create_directory(&machine, &root) {
+            let _ = std::fs::remove_dir(&local);
+            panic!("create unique remote test directory: {error}");
+        }
+        let run = || -> Result<(), String> {
+            let source = local.join("probe ä space.txt");
+            let expected = b"sftp integration\nUTF-8: \xc3\xa4\n";
+            std::fs::write(&source, expected).map_err(|e| e.to_string())?;
+            let uploaded = svc.upload_files(&machine, &[source], &root)?;
+            if uploaded.len() != 1 { return Err("expected one uploaded file".into()); }
+            let path = join_posix_path(&root, "probe ä space.txt").map_err(|e| e.to_string())?;
+            if !svc.list_dir(&machine, &root)?.iter().any(|e| e.path == path) {
+                return Err("uploaded file is missing from listing".into());
+            }
+            let preview = crate::mods::read_remote(&machine, &path)?
+                .ok_or_else(|| "uploaded file could not be previewed".to_owned())?;
+            if preview.as_bytes() != expected { return Err("preview content differs".into()); }
+            let dest = local.join("download.bin");
+            std::fs::write(&dest, b"old content").map_err(|e| e.to_string())?;
+            svc.download_file(&machine, &path, &dest)?;
+            if std::fs::read(dest).map_err(|e| e.to_string())? != expected {
+                return Err("downloaded content differs".into());
+            }
+            let renamed = join_posix_path(&root, "renamed.txt").map_err(|e| e.to_string())?;
+            svc.rename_entry(&machine, &path, &renamed)?;
+            svc.delete_entry(&machine, &renamed, false)?;
+            let folder = join_posix_path(&root, "folder").map_err(|e| e.to_string())?;
+            svc.create_directory(&machine, &folder)?;
+            svc.delete_entry(&machine, &folder, true)?;
+            Ok(())
+        };
+        let result = run();
+        let cleanup = svc.delete_entry(&machine, &root, true);
+        svc.disconnect_machine(&machine);
+        let _ = std::fs::remove_file(local.join("probe ä space.txt"));
+        let _ = std::fs::remove_file(local.join("download.bin"));
+        let local_cleanup = std::fs::remove_dir(&local);
+        assert!(cleanup.is_ok(), "remote test directory {root} could not be removed: {cleanup:?}");
+        assert!(local_cleanup.is_ok(), "local test directory {local:?} could not be removed: {local_cleanup:?}");
+        result.expect("remote SFTP round trip");
     }
 }

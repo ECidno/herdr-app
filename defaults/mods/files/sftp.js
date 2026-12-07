@@ -172,7 +172,7 @@ export class SftpBrowser {
         const ext = entry.name.includes(".") ? entry.name.split(".").pop().toLowerCase() : "txt";
         this.previewCode = EditorState.new({ language: PREVIEW_LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
-          font_family: settings().font_family, font_size: 12,
+          font_family: settings().font_family, font_size: settings().font_size,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
       } catch (e) {
         if (this.machineId === machineId && this.previewSeq === seq) this.preview.error = String(e?.message ?? e);
@@ -872,7 +872,7 @@ export class SftpBrowser {
       .child(this.previewCode
         ? div().id("sftp-preview-editor").flex_1().min_h(0)
           .on_mouse_up("left", (_e, cx) => this.copyPreviewSelection(cx))
-          .child(Editor.new(this.previewCode).size_full().min_h(0))
+          .child(Editor.new(this.previewCode).size_full().min_h(0).font_weight(settings().font_weight ?? 500))
         : div().p(12).text_color(t.dim).child(this.preview.error || "Loading file…"));
     const visible = filterSftpEntries(this.entries, this.showHidden);
     return v_flex()
